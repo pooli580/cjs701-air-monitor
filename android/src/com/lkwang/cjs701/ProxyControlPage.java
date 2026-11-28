@@ -2,12 +2,10 @@ package com.lkwang.cjs701;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -22,10 +20,8 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
-import java.util.List;
 import java.text.DateFormat;
 import java.text.NumberFormat;
 import java.time.OffsetDateTime;
@@ -37,7 +33,6 @@ import javax.net.ssl.SSLException;
 
 final class ProxyControlPage extends ScrollView {
     private static final String PAIRING = "md1000_proxy_pairing";
-    private static final String PHONE_MODE = "md1000_phone_mode";
     private final Activity activity;
     private final SharedPreferences settings;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -45,27 +40,21 @@ final class ProxyControlPage extends ScrollView {
     private final TextView summary;
     private final TextView remoteNode;
     private final TextView downloadNode;
-    private final TextView phoneInfo;
+    private final TextView deviceInfo;
     private final TextView speedInfo;
     private final QuotaRow subscriptionA;
     private final QuotaRow subscriptionB;
     private final Button pair;
     private final Button refresh;
-    private final Button power;
-    private final Button benchmark;
-    private final Button pickRemote;
-    private final Button pickDownload;
     private final Button speedDetails;
-    private final Button allowPhone;
+    private final Button allowDevice;
     private final Button remoteMode;
     private final Button downloadMode;
-    private final Button wifiSettings;
     private JSONObject report;
     private boolean active;
     private boolean busy;
-    private boolean starting;
     private int generation;
-    private final Runnable followUp = () -> query(null, null);
+    private final Runnable followUp = () -> query(null);
 
     ProxyControlPage(Activity context, SharedPreferences settings) {
         super(context);
@@ -89,45 +78,34 @@ final class ProxyControlPage extends ScrollView {
         endpoint = text("MD1000 · 局域网", 13, AppUi.MUTED);
         page.addView(endpoint);
 
-        LinearLayout status = card(page, "代理服务");
-        summary = text("请先配对 MD1000", 16, AppUi.INK);
-        status.addView(summary);
-        power = button("开启代理", true);
-        power.setOnClickListener(view -> setEnabled("/v1/proxy", !(running() || starting)));
-        append(status, power, 12);
-
-        LinearLayout quota = card(page, "订阅流量");
-        subscriptionA = new QuotaRow(quota, "订阅 A", 8);
-        subscriptionB = new QuotaRow(quota, "订阅 B", 14);
-
-        LinearLayout phone = card(page, "手机 Wi-Fi 接入");
-        phoneInfo = text("等待配对", 14, AppUi.MUTED);
-        phone.addView(phoneInfo);
-        allowPhone = button("启用本机接入", false);
-        allowPhone.setOnClickListener(view -> togglePhone());
-        append(phone, allowPhone, 8);
+        LinearLayout device = card(page, "本机接入");
+        deviceInfo = text("等待配对", 15, AppUi.INK);
+        device.addView(deviceInfo);
+        summary = text("", 14, AppUi.MUTED);
+        append(device, summary, 4);
+        allowDevice = button("启用本机接入", true);
+        allowDevice.setOnClickListener(view -> toggleDevice());
+        append(device, allowDevice, 8);
         LinearLayout modes = new LinearLayout(activity);
         remoteMode = button("远程模式", false);
-        remoteMode.setOnClickListener(view -> action("/v1/phone-mode", "mode", "remote"));
+        remoteMode.setOnClickListener(view -> action("mode", "remote"));
         downloadMode = button("下载模式", false);
-        downloadMode.setOnClickListener(view -> action("/v1/phone-mode", "mode", "download"));
+        downloadMode.setOnClickListener(view -> action("mode", "download"));
         LinearLayout.LayoutParams firstMode = new LinearLayout.LayoutParams(0, -2, 1);
         firstMode.setMarginEnd(dp(8));
         modes.addView(remoteMode, firstMode);
         modes.addView(downloadMode, new LinearLayout.LayoutParams(0, -2, 1));
-        append(phone, modes, 6);
-        wifiSettings = button("打开 Wi-Fi 设置", false);
-        wifiSettings.setOnClickListener(view -> activity.startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
-        append(phone, wifiSettings, 6);
+        append(device, modes, 6);
 
-        LinearLayout remote = card(page, "远程 · 17890");
+        LinearLayout quota = card(page, "订阅剩余流量");
+        subscriptionA = new QuotaRow(quota, "订阅 A", 8);
+        subscriptionB = new QuotaRow(quota, "订阅 B", 14);
+
+        LinearLayout remote = card(page, "远程线路");
         remoteNode = text("—", 15, AppUi.MUTED);
         remote.addView(remoteNode);
-        pickRemote = button("选择远程节点", false);
-        pickRemote.setOnClickListener(view -> choose("remote"));
-        append(remote, pickRemote, 8);
 
-        LinearLayout download = card(page, "下载 · 17891");
+        LinearLayout download = card(page, "下载线路");
         downloadNode = text("—", 15, AppUi.MUTED);
         download.addView(downloadNode);
         speedInfo = text("等待第一次自动测速", 14, AppUi.MUTED);
@@ -136,15 +114,9 @@ final class ProxyControlPage extends ScrollView {
         speedDetails = button("查看测速结果", false);
         speedDetails.setOnClickListener(view -> showSpeedDetails());
         append(download, speedDetails, 6);
-        pickDownload = button("选择下载节点", false);
-        pickDownload.setOnClickListener(view -> choose("download"));
-        append(download, pickDownload, 8);
-        benchmark = button("开启自动测速", false);
-        benchmark.setOnClickListener(view -> setEnabled("/v1/benchmark", !report.optBoolean("benchmark")));
-        append(download, benchmark, 6);
 
         refresh = button("刷新状态", false);
-        refresh.setOnClickListener(view -> query(null, null));
+        refresh.setOnClickListener(view -> query(null));
         append(page, refresh, 12);
         render(null);
     }
@@ -166,35 +138,12 @@ final class ProxyControlPage extends ScrollView {
                 settings.edit().putString(PAIRING, CloudAir.encrypt(value)).apply();
                 report = null;
                 dialog.dismiss();
-                query(null, null);
+                query(null);
             } catch (Exception error) {
                 input.setError("请粘贴完整的 MD1000 配对码");
             }
         }));
         dialog.show();
-    }
-
-    private void choose(String key) {
-        JSONObject group = report.optJSONObject(key);
-        JSONArray nodes = group == null ? null : group.optJSONArray("nodes");
-        List<String> choices = new ArrayList<>();
-        List<String> names = new ArrayList<>();
-        if (key.equals("remote")) {
-            choices.add("自动选择低延迟节点");
-            names.add(null);
-        }
-        if (nodes != null) {
-            for (int index = 0; index < nodes.length(); index++) {
-                String node = nodes.optString(index);
-                if (node.isEmpty() || node.equals("REJECT")) continue;
-                choices.add(node + " · " + delayLabel(node));
-                names.add(node);
-            }
-        }
-        new AlertDialog.Builder(activity).setTitle(key.equals("remote") ? "远程节点" : "下载节点")
-                .setItems(choices.toArray(new String[0]), (dialog, index) -> action("/v1/selection", "group", key,
-                        "node", names.get(index) == null ? JSONObject.NULL : names.get(index)))
-                .setNegativeButton("取消", null).show();
     }
 
     private String delayLabel(String node) {
@@ -323,38 +272,27 @@ final class ProxyControlPage extends ScrollView {
                 .setPositiveButton("关闭", null).show();
     }
 
-    private void setEnabled(String path, boolean enabled) {
-        action(path, "enabled", enabled);
+    private void toggleDevice() {
+        JSONObject device = report == null ? null : report.optJSONObject("device");
+        if (device != null) action("enabled", !device.optBoolean("enabled"));
     }
 
-    private void togglePhone() {
-        JSONObject phone = report.optJSONObject("phone");
-        boolean enabled = !phone.optBoolean("enabled");
-        String preferred = settings.getString(PHONE_MODE, "");
-        if (enabled && phone.has("mode") && (preferred.equals("remote") || preferred.equals("download"))) {
-            action("/v1/phone", "enabled", true, "mode", preferred);
-        } else {
-            setEnabled("/v1/phone", enabled);
-        }
-    }
-
-    private void action(String path, Object... fields) {
+    private void action(String key, Object value) {
         JSONObject body = new JSONObject();
         try {
-            for (int index = 0; index < fields.length; index += 2) body.put((String) fields[index], fields[index + 1]);
-            query(path, body);
+            query(body.put(key, value));
         } catch (JSONException error) {
             render("无法生成控制请求");
         }
     }
 
-    private void query(String path, JSONObject data) {
+    private void query(JSONObject data) {
         if (!active || busy || !paired()) return;
         removeCallbacks(followUp);
         int version = generation;
         String encrypted = settings.getString(PAIRING, "");
         busy = true;
-        render(path == null ? "正在读取状态…" : "正在发送控制指令…");
+        render(data == null ? "正在读取状态…" : "正在应用…");
         worker.execute(() -> {
             JSONObject result = null;
             String address = "";
@@ -368,14 +306,14 @@ final class ProxyControlPage extends ScrollView {
                     Arrays.fill(pairing, '\0');
                 }
                 address = client.host + ":" + client.port;
-                if (path != null) {
-                    client.request(path, data);
-                    if ("/v1/phone-mode".equals(path)) {
-                        settings.edit().putString(PHONE_MODE, data.getString("mode")).apply();
+                if (data != null) {
+                    try {
+                        client.request("/v2/device", data);
+                    } catch (ProxyControlClient.ControlException problem) {
+                        error = problem.getMessage();
                     }
                 }
-                if ("/v1/proxy".equals(path) || "/v1/benchmark".equals(path)) Thread.sleep(400);
-                result = client.request("/v1/status", null);
+                result = client.status();
             } catch (SSLException problem) {
                 error = "设备证书校验失败，请核对配对码";
             } catch (ProxyControlClient.ControlException problem) {
@@ -392,7 +330,7 @@ final class ProxyControlPage extends ScrollView {
                 report = reply;
                 if (!label.isEmpty()) endpoint.setText("MD1000 · " + label);
                 render(warning);
-                postDelayed(followUp, starting ? 2000 : 15000);
+                postDelayed(followUp, 5000);
             });
         });
     }
@@ -402,58 +340,43 @@ final class ProxyControlPage extends ScrollView {
     private boolean running() { return report != null && report.optString("state").equals("active"); }
 
     private void render(String message) {
-        String state = report == null ? "" : report.optString("state");
-        starting = state.equals("activating") || state.equals("deactivating");
         boolean running = running();
-        boolean automatic = running && report.optBoolean("benchmark");
-        boolean direct = report != null && report.optBoolean("direct_fallback");
-        String status = "请先配对 MD1000";
-        if (paired()) status = "等待读取状态";
-        if (report != null) {
-            if (running) status = "代理运行中";
-            else if (state.equals("activating")) status = "正在启动代理…";
-            else if (state.equals("deactivating")) status = "正在关闭代理…";
-            else if (state.equals("failed")) status = "代理启动失败";
-            else status = direct ? "代理已关闭 · MD1000 直连可用" : "代理已关闭";
+        JSONObject device = report == null ? null : report.optJSONObject("device");
+        boolean enabled = device != null && device.optBoolean("enabled");
+        boolean available = device != null && device.optBoolean("available");
+        String mode = device == null ? "" : device.optString("mode");
+        String status;
+        String note;
+        if (device != null) {
+            status = enabled ? "规则代理已启用" : "正常 Wi-Fi";
+            String modeLabel = mode.equals("download") ? "下载模式" : "远程模式";
+            status += " · " + modeLabel;
+            note = available ? "IPv4 TCP 按规则分流。IPv6 和 UDP 走原路由。"
+                    : "当前设备或模式暂不可用，保持原来的网络路径。";
+        } else if (report != null) {
+            status = "本机接入不可用";
+            note = report.optString("device_error", "等待读取 Nwrt 路由器状态");
+        } else {
+            status = paired() ? "等待读取本机状态" : "请先配对 MD1000";
+            note = "";
         }
-        summary.setText(message == null ? status : message);
+        deviceInfo.setText(status);
+        summary.setText(message == null ? note : message);
         JSONObject quotas = report == null ? null : report.optJSONObject("quotas");
         subscriptionA.render(quotas == null ? null : quotas.optJSONObject("subscription-a"));
         subscriptionB.render(quotas == null ? null : quotas.optJSONObject("subscription-b"));
-        power.setText(running || starting ? "关闭代理" : "开启代理");
-        benchmark.setText(automatic ? "暂停自动测速" : "开启自动测速");
         pair.setEnabled(!busy);
         refresh.setEnabled(paired() && !busy);
-        power.setEnabled(report != null && !busy && !state.equals("deactivating"));
-        benchmark.setEnabled(running && !busy);
-        JSONObject phone = report == null ? null : report.optJSONObject("phone");
-        boolean phoneAllowed = phone != null && phone.optBoolean("enabled");
-        boolean modeSupported = phone != null && phone.has("mode");
-        String mode = modeSupported ? phone.optString("mode", "") : "";
-        if (phone != null) {
-            String modeLabel = mode.equals("remote") ? "当前为远程模式" : mode.equals("download") ? "当前为下载模式" : "当前按 Wi-Fi 端口分流";
-            String activeMode = phoneAllowed && direct ? "\n当前为直连上网" :
-                    phoneAllowed && modeSupported ? "\n" + modeLabel + " · 切换对新连接生效" : "";
-            phoneInfo.setText((phoneAllowed ? "本机已获准接入 · 有效 12 小时" : "本机接入尚未启用")
-                    + activeMode + "\n主机 " + phone.optString("host") + "\nWi-Fi 代理端口 17890 或 17891\n国内常见平台与局域网直连");
-        } else {
-            phoneInfo.setText(paired() ? "等待接入状态" : "配对后可启用本机接入");
-        }
-        allowPhone.setEnabled(phone != null && !busy);
-        allowPhone.setText(phoneAllowed ? "关闭本机接入" : "启用本机接入");
-        showMode(remoteMode, mode.equals("remote"), phoneAllowed && modeSupported && !busy);
-        showMode(downloadMode, mode.equals("download"), phoneAllowed && modeSupported && !busy);
-        wifiSettings.setEnabled(phoneAllowed);
+        allowDevice.setEnabled((enabled || available) && !busy);
+        allowDevice.setText(enabled ? "关闭本机接入" : "启用本机接入");
+        showMode(remoteMode, mode.equals("remote"), device != null && !busy);
+        showMode(downloadMode, mode.equals("download"), device != null && !busy);
         remoteNode.setText(running ? nodeLabel("remote", report.optJSONObject("remote")) : "—");
         downloadNode.setText(running ? nodeLabel("download", report.optJSONObject("download")) : "—");
         speedInfo.setText(speedSummary());
         JSONObject round = speedRound();
         JSONArray samples = round == null ? null : round.optJSONArray("samples");
         speedDetails.setEnabled(samples != null && samples.length() > 0 && !busy);
-        pickRemote.setEnabled(running && !busy);
-        JSONObject download = running ? report.optJSONObject("download") : null;
-        JSONArray candidates = download == null ? null : download.optJSONArray("nodes");
-        pickDownload.setEnabled(running && !busy && candidates != null && candidates.length() > 0);
     }
 
     private String nodeLabel(String key, JSONObject group) {
@@ -467,7 +390,7 @@ final class ProxyControlPage extends ScrollView {
     void activate() {
         active = true;
         busy = false;
-        if (paired()) query(null, null);
+        if (paired()) query(null);
         else render(null);
     }
 

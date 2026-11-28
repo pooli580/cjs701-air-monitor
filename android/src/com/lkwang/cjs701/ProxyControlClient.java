@@ -76,6 +76,15 @@ final class ProxyControlClient {
                 || address[0] == 192 && address[1] == 168;
     }
 
+    JSONObject status() throws Exception {
+        try {
+            return request("/v2/status", null);
+        } catch (ControlException error) {
+            if (error.status != 404) throw error;
+            return request("/v1/status", null).put("device_error", "请更新 MD1000 服务后启用 Nwrt 本机接入");
+        }
+    }
+
     JSONObject request(String path, JSONObject body) throws Exception {
         URL endpoint = new URL("https", host, port, path);
         HttpsURLConnection connection = (HttpsURLConnection) endpoint.openConnection(Proxy.NO_PROXY);
@@ -100,7 +109,7 @@ final class ProxyControlClient {
                 InputStream error = connection.getErrorStream();
                 String message = error == null ? "控制请求失败（" + status + "）"
                         : new JSONObject(read(error)).optString("error", "控制请求失败");
-                throw new ControlException(message);
+                throw new ControlException(status, message);
             }
             return new JSONObject(read(connection.getInputStream()));
         } finally {
@@ -121,6 +130,11 @@ final class ProxyControlClient {
     }
 
     static final class ControlException extends IOException {
-        ControlException(String message) { super(message); }
+        final int status;
+
+        ControlException(int status, String message) {
+            super(message);
+            this.status = status;
+        }
     }
 }
